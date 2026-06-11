@@ -19,8 +19,11 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,10 +39,12 @@ import com.localskills.app.skill.manifest.InputKind
  * Skill input form + run trigger. On a successful run hands off to
  * [ReviewScreen] inline.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RunSkillScreen(
     skillId: String,
     onDone: () -> Unit,
+    onBack: () -> Unit = onDone,
     modifier: Modifier = Modifier,
     viewModel: RunSkillViewModel = hiltViewModel(),
 ) {
@@ -63,74 +68,106 @@ fun RunSkillScreen(
     val pickImage = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri -> viewModel.updateImageUri(uri) }
+    val pickFile = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri -> viewModel.updateFileUri(uri) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-    ) {
-        Text(skill.manifest.name, style = MaterialTheme.typography.headlineSmall)
-        if (skill.manifest.description.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(skill.manifest.description, style = MaterialTheme.typography.bodyMedium)
-        }
-        Spacer(Modifier.height(16.dp))
-
-        if (InputKind.TEXT in skill.manifest.inputs) {
-            OutlinedTextField(
-                value = state.inputText,
-                onValueChange = viewModel::updateText,
-                label = { Text("Text input") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 4,
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text(skill.manifest.name) },
+                navigationIcon = {
+                    TextButton(onClick = onBack) { Text("Back") }
+                },
             )
-            Spacer(Modifier.height(12.dp))
-        }
-        if (InputKind.IMAGE in skill.manifest.inputs) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { pickImage.launch("image/*") }) {
-                    Text(if (state.imageUri == null) "Pick image" else "Change image")
-                }
-                Spacer(Modifier.width(8.dp).height(1.dp))
-                state.imageUri?.let {
-                    Text(it.lastPathSegment ?: "image", style = MaterialTheme.typography.bodySmall)
-                }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
+            if (skill.manifest.description.isNotBlank()) {
+                Text(skill.manifest.description, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(16.dp))
             }
-            Spacer(Modifier.height(12.dp))
-        }
 
-        state.error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.height(8.dp))
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = viewModel::run, enabled = !state.running) {
-                if (state.running) CircularProgressIndicator(modifier = Modifier.height(16.dp)) else Text("Run")
+            if (InputKind.TEXT in skill.manifest.inputs) {
+                OutlinedTextField(
+                    value = state.inputText,
+                    onValueChange = viewModel::updateText,
+                    label = { Text("Text input") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                )
+                Spacer(Modifier.height(12.dp))
             }
-            TextButton(onClick = viewModel::reset, enabled = !state.running) { Text("Clear") }
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        when (outcome) {
-            is RunOutcome.Success -> ReviewScreen(
-                manifest = skill.manifest,
-                payloadJson = outcome.result.payloadJson,
-                confidence = outcome.confidence,
-                onSave = viewModel::savePayload,
-            )
-            is RunOutcome.Failure -> ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Run failed", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(outcome.message, style = MaterialTheme.typography.bodySmall)
+            if (InputKind.IMAGE in skill.manifest.inputs) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { pickImage.launch("image/*") }) {
+                        Text(if (state.imageUri == null) "Pick image" else "Change image")
+                    }
+                    Spacer(Modifier.width(8.dp).height(1.dp))
+                    state.imageUri?.let {
+                        Text(it.lastPathSegment ?: "image", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
+                Spacer(Modifier.height(12.dp))
             }
-            is RunOutcome.SkillNotFound -> Text("Skill not found.")
-            null -> {}
+            if (InputKind.FILE in skill.manifest.inputs) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { pickFile.launch("*/*") }) {
+                        Text(if (state.fileUri == null) "Pick file" else "Change file")
+                    }
+                    Spacer(Modifier.width(8.dp).height(1.dp))
+                    state.fileUri?.let {
+                        Text(it.lastPathSegment ?: "file", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            state.error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = viewModel::run, enabled = !state.running) {
+                    if (state.running) CircularProgressIndicator(modifier = Modifier.height(16.dp)) else Text("Run")
+                }
+                TextButton(onClick = viewModel::reset, enabled = !state.running) { Text("Clear") }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            when (outcome) {
+                is RunOutcome.Success -> {
+                    ReviewScreen(
+                        manifest = skill.manifest,
+                        payloadJson = outcome.result.payloadJson,
+                        confidence = outcome.confidence,
+                        onSave = viewModel::savePayload,
+                        onSaveMemory = viewModel::saveMemory,
+                    )
+                    if (state.memorySaved) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Remembered locally.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                is RunOutcome.Failure -> ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Run failed", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(outcome.message, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                is RunOutcome.SkillNotFound -> Text("Skill not found.")
+                null -> {}
+            }
         }
     }
 }
-

@@ -3,11 +3,14 @@ package com.localskills.app.engine.runner
 import android.net.Uri
 import com.localskills.app.data.db.entity.ResultEntity
 import com.localskills.app.data.db.entity.RunEntity
+import com.localskills.app.data.repo.CorrectionRepository
 import com.localskills.app.data.repo.RunRepository
 import com.localskills.app.data.repo.SkillRepository
 import com.localskills.app.engine.CaptureInput
 import com.localskills.app.engine.confidence.ConfidenceEngine
 import com.localskills.app.engine.confidence.ConfidenceSignals
+import com.localskills.app.engine.file.FileTextExtractor
+import com.localskills.app.engine.file.FileTextInput
 import com.localskills.app.engine.ocr.OcrEngine
 import com.localskills.app.engine.runtime.ExtractorInput
 import com.localskills.app.engine.runtime.ExtractorOutput
@@ -15,9 +18,12 @@ import com.localskills.app.engine.runtime.ExtractorRuntime
 import com.localskills.app.engine.validation.SchemaValidator
 import com.localskills.app.engine.validation.ValidationReport
 import com.localskills.app.skill.manifest.InputKind
+import com.localskills.app.skill.manifest.SkillLimitPolicy
 import com.localskills.app.skill.manifest.SkillManifest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 
 /**
  * Orchestrates a single skill execution end-to-end:
@@ -43,6 +49,8 @@ class SkillRunner @Inject constructor(
     private val schemaValidator: SchemaValidator,
     private val confidenceEngine: ConfidenceEngine,
     private val ocrEngine: OcrEngine,
+    private val fileTextExtractor: FileTextExtractor,
+    private val correctionRepository: CorrectionRepository,
 ) {
 
     suspend fun run(skillId: String, capture: CaptureInput): RunOutcome {
@@ -52,7 +60,14 @@ class SkillRunner @Inject constructor(
         val run = runRepository.startRun(skillId, capture)
 
         val started = System.nanoTime()
-        val outcome = executePipeline(manifest, capture)
+        val limits = SkillLimitPolicy.clamp(manifest.limits)
+        val outcome = try {
+            withTimeout(limits.maxRuntimeMs) {
+                executePipeline(manifest.copy(limits = limits), capture)
+            }
+        } catch (e: TimeoutCancellationException) {
+            PipelineResult.Failure("Run timed out after ${limits.maxRuntimeMs} ms")
+        }
         val durationMs = (System.nanoTime() - started) / 1_000_000L
 
         return when (outcome) {
@@ -69,6 +84,8 @@ class SkillRunner @Inject constructor(
                     result = saved,
                     confidence = outcome.confidence,
                     validation = outcome.validation,
+                    correctionContextText = outcome.correctionContextText,
+                    correctionOcrText = outcome.correctionOcrText,
                 )
             }
             is PipelineResult.Failure -> {
@@ -82,7 +99,34 @@ class SkillRunner @Inject constructor(
         manifest: SkillManifest,
         capture: CaptureInput,
     ): PipelineResult {
-        val rawText = capture.rawText.orEmpty()
+        val fileExtraction = if (capture.kind == InputKind.FILE) {
+            val artifactPath = capture.artifactPath
+                ?: return PipelineResult.Failure("File input is missing an artifact URI")
+            runCatching {
+                fileTextExtractor.extract(
+                    FileTextInput(
+                        artifactUri = artifactPath,
+                        mimeType = capture.mimeType,
+                        maxChars = manifest.limits.maxInputChars,
+                        maxOcrPages = manifest.limits.maxOcrPages,
+                    ),
+                )
+            }.getOrElse {
+                val message = it.message ?: it::class.simpleName.orEmpty()
+                return PipelineResult.Failure("File extraction failed: $message")
+            }
+        } else {
+            null
+        }
+
+        val suppliedText = capture.rawText.orEmpty()
+        val rawText = if (fileExtraction != null) {
+            listOf(suppliedText, fileExtraction.text)
+                .filter { it.isNotBlank() }
+                .joinToString(separator = "\n\n")
+        } else {
+            suppliedText
+        }
         if (rawText.length > manifest.limits.maxInputChars) {
             return PipelineResult.Failure(
                 "Input exceeds max_input_chars (${manifest.limits.maxInputChars})",
@@ -99,17 +143,23 @@ class SkillRunner @Inject constructor(
         val extractorInput = ExtractorInput(
             text = rawText,
             artifactPath = capture.artifactPath,
-            ocrText = ocrText,
+            ocrText = ocrText ?: fileExtraction?.text,
         )
 
         val output = runCatching { extractorRuntime.extract(manifest, extractorInput) }
             .getOrElse { return PipelineResult.Failure("Extractor crashed: ${it.message}") }
 
-        val payloadJson = when (output) {
+        val extractedPayloadJson = when (output) {
             is ExtractorOutput.Json -> output.payload
             is ExtractorOutput.Failure ->
                 return PipelineResult.Failure("Extractor returned failure: ${output.reason}")
         }
+        val payloadJson = correctionRepository.applyCorrections(
+            skillId = manifest.id,
+            payloadJson = extractedPayloadJson,
+            inputText = rawText,
+            ocrText = ocrText,
+        )
 
         val report = schemaValidator.validate(manifest, payloadJson)
         if (!report.ok) {
@@ -126,18 +176,25 @@ class SkillRunner @Inject constructor(
 
         val signals = ConfidenceSignals(
             classifierMargin = 1.0,
-            evidenceCoverage = if (capture.rawText.isNullOrBlank() && ocrText.isNullOrBlank()) 0.0 else 1.0,
+            evidenceCoverage = if (rawText.isBlank() && ocrText.isNullOrBlank()) 0.0 else 1.0,
             validatorPassRate = report.passRate,
-            sourceReliability = sourceReliability(capture, ocrText),
+            sourceReliability = sourceReliability(capture, rawText, ocrText),
         )
         val confidence = confidenceEngine.score(signals)
 
-        return PipelineResult.Success(payloadJson, confidence, report)
+        return PipelineResult.Success(
+            payloadJson = payloadJson,
+            confidence = confidence,
+            validation = report,
+            correctionContextText = rawText,
+            correctionOcrText = ocrText,
+        )
     }
 
-    private fun sourceReliability(capture: CaptureInput, ocrText: String?): Double = when {
-        capture.kind == InputKind.TEXT && !capture.rawText.isNullOrBlank() -> 1.0
+    private fun sourceReliability(capture: CaptureInput, rawText: String, ocrText: String?): Double = when {
+        capture.kind == InputKind.TEXT && rawText.isNotBlank() -> 1.0
         capture.kind == InputKind.IMAGE && !ocrText.isNullOrBlank() -> 0.7
+        capture.kind == InputKind.FILE && rawText.isNotBlank() -> 0.85
         else -> 0.4
     }
 
@@ -146,6 +203,8 @@ class SkillRunner @Inject constructor(
             val payloadJson: String,
             val confidence: Double,
             val validation: ValidationReport,
+            val correctionContextText: String?,
+            val correctionOcrText: String?,
         ) : PipelineResult
 
         data class Failure(
@@ -166,6 +225,8 @@ sealed interface RunOutcome {
         val result: ResultEntity,
         val confidence: Double,
         val validation: ValidationReport,
+        val correctionContextText: String?,
+        val correctionOcrText: String?,
     ) : RunOutcome
 
     data class Failure(

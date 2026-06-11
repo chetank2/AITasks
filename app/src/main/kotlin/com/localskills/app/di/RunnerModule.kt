@@ -1,5 +1,7 @@
 package com.localskills.app.di
 
+import com.localskills.app.engine.file.AndroidFileTextExtractor
+import com.localskills.app.engine.file.FileTextExtractor
 import com.localskills.app.engine.ocr.MlKitOcrEngine
 import com.localskills.app.engine.ocr.OcrEngine
 import dagger.Binds
@@ -22,4 +24,8 @@ abstract class RunnerModule {
     @Binds
     @Singleton
     abstract fun bindOcrEngine(impl: MlKitOcrEngine): OcrEngine
+
+    @Binds
+    @Singleton
+    abstract fun bindFileTextExtractor(impl: AndroidFileTextExtractor): FileTextExtractor
 }

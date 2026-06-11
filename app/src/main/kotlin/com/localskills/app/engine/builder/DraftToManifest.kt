@@ -3,6 +3,7 @@ package com.localskills.app.engine.builder
 import com.localskills.app.skill.manifest.Limits
 import com.localskills.app.skill.manifest.Pattern
 import com.localskills.app.skill.manifest.RuleSpec
+import com.localskills.app.skill.manifest.SkillLimitPolicy
 import com.localskills.app.skill.manifest.SkillManifest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,12 +41,12 @@ class DraftToManifest @Inject constructor() {
                 body = it.body.takeIf { b -> b.isNotBlank() },
             )
         }
-        val limits = Limits(
+        val limits = SkillLimitPolicy.clamp(Limits(
             maxInputChars = draft.limits.maxInputChars.toIntOrDefault(Limits().maxInputChars),
             maxOcrPages = draft.limits.maxOcrPages.toIntOrDefault(Limits().maxOcrPages),
             maxModelTokens = draft.limits.maxModelTokens.toIntOrDefault(Limits().maxModelTokens),
             maxRuntimeMs = draft.limits.maxRuntimeMs.toLongOrDefault(Limits().maxRuntimeMs),
-        )
+        ))
         return Result.success(
             SkillManifest(
                 id = id,
@@ -119,13 +120,18 @@ class DraftToManifest @Inject constructor() {
         }
 
         listOf(
-            "max_input_chars" to draft.limits.maxInputChars,
-            "max_ocr_pages" to draft.limits.maxOcrPages,
-            "max_model_tokens" to draft.limits.maxModelTokens,
-            "max_runtime_ms" to draft.limits.maxRuntimeMs,
-        ).forEach { (label, raw) ->
+            "max_input_chars" to draft.limits.maxInputChars to SkillLimitPolicy.MAX_INPUT_CHARS_CAP.toLong(),
+            "max_ocr_pages" to draft.limits.maxOcrPages to SkillLimitPolicy.MAX_OCR_PAGES_CAP.toLong(),
+            "max_model_tokens" to draft.limits.maxModelTokens to SkillLimitPolicy.MAX_MODEL_TOKENS_CAP.toLong(),
+            "max_runtime_ms" to draft.limits.maxRuntimeMs to SkillLimitPolicy.MAX_RUNTIME_MS_CAP,
+        ).forEach { pair ->
+            val label = pair.first.first
+            val raw = pair.first.second
+            val cap = pair.second
             if (raw.isNotBlank() && raw.toLongOrNull()?.let { it > 0 } != true) {
                 errors += DraftError(DraftSection.LIMITS, "$label must be a positive integer")
+            } else if (raw.isNotBlank() && raw.toLongOrNull()?.let { it <= cap } != true) {
+                errors += DraftError(DraftSection.LIMITS, "$label must be at most $cap")
             }
         }
 
@@ -171,4 +177,4 @@ data class DraftError(val section: DraftSection, val message: String)
 
 class DraftValidationException(
     val errors: List<DraftError>,
-) : IllegalArgumentException(errors.joinToString("; ") { "${it.field}: ${it.message}" })
+) : IllegalArgumentException(errors.joinToString("; ") { "${it.section}: ${it.message}" })

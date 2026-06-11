@@ -73,7 +73,23 @@ Then:
 ./gradlew :app:test
 ```
 
-Min SDK is 26, target SDK is 34. Models are excluded from VCS — see `.gitignore`.
+Min SDK is 26, target SDK is 35. Models are excluded from VCS — see `.gitignore`.
+
+## Model download
+
+The settings screen downloads the on-device LLM with one tap. For production,
+point the build at a license-compliant, unauthenticated model URL that your app
+is allowed to redistribute:
+
+```properties
+localSkillsModelUrl=https://your-cdn.example.com/models/gemma3-1b-it-int4.task
+localSkillsModelSha256=<optional lowercase sha256>
+```
+
+If `localSkillsModelUrl` is not set, the app uses the Google AI Edge/LiteRT
+community Gemma 3 1B Hugging Face URL as a development fallback. That URL may
+return HTTP 403 on devices that have not accepted the Gemma license, so it is
+not a reliable production one-tap source by itself.
 
 ## Project layout
 

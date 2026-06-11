@@ -5,6 +5,7 @@
 .claude/
 .DS_Store
 /build
+/app/build/
 /captures
 .externalNativeBuild
 .cxx
@@ -13,6 +14,7 @@ local.properties
 *.aab
 *.keystore
 *.jks
+keystore.properties
 
 # Kotlin / Java
 *.class

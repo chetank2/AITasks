@@ -43,6 +43,7 @@ fun ReviewScreen(
     payloadJson: String,
     confidence: Double,
     onSave: (String) -> Unit,
+    onSaveMemory: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val parsed = remember(payloadJson) {
@@ -78,6 +79,9 @@ fun ReviewScreen(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onSave(buildPayload(manifest, edits)) }) { Text("Save") }
+                onSaveMemory?.let { saveMemory ->
+                    Button(onClick = { saveMemory(buildPayload(manifest, edits)) }) { Text("Remember") }
+                }
             }
         }
     }
@@ -169,4 +173,3 @@ private fun String.toPrimitiveFor(type: FieldType): JsonPrimitive = when (type) 
     }
     FieldType.TEXT, FieldType.DATE, FieldType.CURRENCY -> JsonPrimitive(this)
 }
-

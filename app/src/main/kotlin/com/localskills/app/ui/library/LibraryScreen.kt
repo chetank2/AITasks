@@ -41,6 +41,8 @@ fun LibraryScreen(
     onRun: (skillId: String) -> Unit,
     onBuild: () -> Unit = {},
     onShare: (skillId: String) -> Unit = {},
+    onMemories: () -> Unit = {},
+    onSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
@@ -61,6 +63,8 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            TextButton(onClick = onMemories) { Text("Memories") }
+            TextButton(onClick = onSettings) { Text("Settings") }
             Button(onClick = onBuild) { Text("New skill") }
         }
         pendingKind.value?.let { kind ->

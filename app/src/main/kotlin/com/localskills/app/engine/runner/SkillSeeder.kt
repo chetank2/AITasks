@@ -11,7 +11,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Installs seed manifests bundled in `assets/seeds/*.json` on first launch.
+ * Installs seed manifests bundled as JSON files under `assets/seeds/` on first launch.
  *
  * Idempotency contract:
  *  * If the skill row does not exist, install it as `source = SEED`.

@@ -23,7 +23,9 @@ import androidx.navigation.compose.rememberNavController
 import com.localskills.app.skill.manifest.SkillManifest
 import com.localskills.app.ui.builder.BuilderScreen
 import com.localskills.app.ui.library.LibraryScreen
+import com.localskills.app.ui.memory.MemoryScreen
 import com.localskills.app.ui.runner.RunSkillScreen
+import com.localskills.app.ui.settings.SettingsScreen
 import com.localskills.app.ui.share.ExportSkillScreen
 import com.localskills.app.ui.share.ExportSkillViewModel
 import dagger.hilt.android.EntryPointAccessors
@@ -37,6 +39,7 @@ import dagger.hilt.android.EntryPointAccessors
  *   runner/{skillId}   — input form + review for a specific skill
  *   builder            — form-driven skill authoring
  *   export/{skillId}   — share-text preview + share-as-file for a skill
+ *   settings           — model-pack status and app settings
  */
 @Composable
 fun AppNavHost(
@@ -53,6 +56,8 @@ fun AppNavHost(
                 onRun = { skillId -> navController.navigate(routeRunner(skillId)) },
                 onBuild = { navController.navigate(ROUTE_BUILDER) },
                 onShare = { skillId -> navController.navigate(routeExport(skillId)) },
+                onMemories = { navController.navigate(ROUTE_MEMORIES) },
+                onSettings = { navController.navigate(ROUTE_SETTINGS) },
             )
         }
         composable(ROUTE_RUNNER_PATTERN) { backStack ->
@@ -60,6 +65,7 @@ fun AppNavHost(
             RunSkillScreen(
                 skillId = skillId,
                 onDone = { navController.popBackStack() },
+                onBack = { navController.popBackStack() },
             )
         }
         composable(ROUTE_BUILDER) {
@@ -71,6 +77,12 @@ fun AppNavHost(
                 skillId = skillId,
                 onClose = { navController.popBackStack() },
             )
+        }
+        composable(ROUTE_SETTINGS) {
+            SettingsScreen(onBack = { navController.popBackStack() })
+        }
+        composable(ROUTE_MEMORIES) {
+            MemoryScreen(onBack = { navController.popBackStack() })
         }
     }
 }
@@ -99,12 +111,14 @@ private fun ExportSkillRoute(
         return
     }
     BackHandler(onBack = onClose)
-    ExportSkillScreen(viewModel = viewModel)
+    ExportSkillScreen(onBack = onClose, viewModel = viewModel)
 }
 
 private const val ARG_SKILL_ID = "skillId"
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_BUILDER = "builder"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_MEMORIES = "memories"
 private const val ROUTE_RUNNER_PATTERN = "runner/{$ARG_SKILL_ID}"
 private const val ROUTE_EXPORT_PATTERN = "export/{$ARG_SKILL_ID}"
 private fun routeRunner(skillId: String): String = "runner/$skillId"

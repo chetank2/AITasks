@@ -6,3 +6,9 @@ plugins {
     id("com.google.devtools.ksp") version "2.0.20-1.0.25" apply false
     id("com.google.dagger.hilt.android") version "2.52" apply false
 }
+
+tasks.register("unitTestClasses") {
+    group = "verification"
+    description = "Compatibility alias for IDE configurations; use :app:testDebugUnitTest for Android unit tests."
+    dependsOn(":app:testDebugUnitTest")
+}

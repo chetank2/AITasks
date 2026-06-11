@@ -1,23 +1,33 @@
 package com.localskills.app.engine.runner
 
 import android.net.Uri
+import com.localskills.app.data.db.dao.CorrectionDao
 import com.localskills.app.data.db.dao.ResultDao
 import com.localskills.app.data.db.dao.RuleDao
 import com.localskills.app.data.db.dao.RunDao
 import com.localskills.app.data.db.dao.SkillDao
+import com.localskills.app.data.db.entity.CorrectionEntity
 import com.localskills.app.data.db.entity.ResultEntity
 import com.localskills.app.data.db.entity.RuleEntity
 import com.localskills.app.data.db.entity.RunEntity
 import com.localskills.app.data.db.entity.RunStatus
 import com.localskills.app.data.db.entity.SkillEntity
 import com.localskills.app.data.db.entity.SkillSource
+import com.localskills.app.data.repo.CorrectionRepository
 import com.localskills.app.data.repo.RunRepository
 import com.localskills.app.data.repo.SkillRepository
 import com.localskills.app.engine.CaptureInput
 import com.localskills.app.engine.confidence.ConfidenceEngine
+import com.localskills.app.engine.file.FileTextExtraction
+import com.localskills.app.engine.file.FileTextExtractor
+import com.localskills.app.engine.file.FileTextInput
+import com.localskills.app.engine.file.FileTextSource
 import com.localskills.app.engine.ocr.OcrEngine
 import com.localskills.app.engine.ocr.OcrResult
 import com.localskills.app.engine.runtime.EchoRuntime
+import com.localskills.app.engine.runtime.ExtractorInput
+import com.localskills.app.engine.runtime.ExtractorOutput
+import com.localskills.app.engine.runtime.ExtractorRuntime
 import com.localskills.app.engine.validation.SchemaValidator
 import com.localskills.app.skill.manifest.FieldType
 import com.localskills.app.skill.manifest.InputKind
@@ -48,9 +58,11 @@ class SkillRunnerTest {
     private val runDao = FakeRunDao()
     private val resultDao = FakeResultDao()
     private val ruleDao = FakeRuleDao()
+    private val correctionDao = FakeCorrectionDao()
 
     private val skillRepository = SkillRepository(skillDao, ruleDao)
     private val runRepository = RunRepository(runDao, resultDao)
+    private val correctionRepository = CorrectionRepository(correctionDao)
     private val runner = SkillRunner(
         skillRepository = skillRepository,
         runRepository = runRepository,
@@ -58,6 +70,8 @@ class SkillRunnerTest {
         schemaValidator = SchemaValidator(),
         confidenceEngine = ConfidenceEngine(),
         ocrEngine = NeverOcr,
+        fileTextExtractor = NeverFileTextExtractor,
+        correctionRepository = correctionRepository,
     )
 
     private val manifest = SkillManifest(
@@ -130,9 +144,86 @@ class SkillRunnerTest {
         assertTrue(runDao.all().isEmpty())
     }
 
+    @Test
+    fun `file run normalizes supported file into runtime text`() = runTest {
+        val fileManifest = manifest.copy(
+            id = "coupon.file.v1",
+            inputs = listOf(InputKind.FILE),
+            outputSchema = linkedMapOf("brand" to FieldType.TEXT),
+            rules = emptyList(),
+        )
+        skillRepository.upsert(fileManifest, source = SkillSource.SEED, enabled = true)
+        val runtime = CapturingRuntime("""{"brand":"Indian Oil"}""")
+        val fileExtractor = StaticFileTextExtractor("Indian Oil PDF text")
+        val fileRunner = SkillRunner(
+            skillRepository = skillRepository,
+            runRepository = runRepository,
+            extractorRuntime = runtime,
+            schemaValidator = SchemaValidator(),
+            confidenceEngine = ConfidenceEngine(),
+            ocrEngine = NeverOcr,
+            fileTextExtractor = fileExtractor,
+            correctionRepository = correctionRepository,
+        )
+
+        val outcome = fileRunner.run(
+            fileManifest.id,
+            CaptureInput(
+                kind = InputKind.FILE,
+                mimeType = "application/pdf",
+                artifactPath = "content://files/coupon.pdf",
+            ),
+        )
+
+        assertTrue("expected Success, got $outcome", outcome is RunOutcome.Success)
+        assertEquals("Indian Oil PDF text", runtime.lastInput!!.text)
+        assertEquals("Indian Oil PDF text", runtime.lastInput!!.ocrText)
+        assertEquals("application/pdf", fileExtractor.lastInput!!.mimeType)
+        assertEquals(2, fileExtractor.lastInput!!.maxOcrPages)
+    }
+
     private object NeverOcr : OcrEngine {
         override suspend fun recognize(uri: Uri): OcrResult =
             error("OCR should not be called for text-only runs")
+    }
+
+    private object NeverFileTextExtractor : FileTextExtractor {
+        override suspend fun extract(input: FileTextInput): FileTextExtraction =
+            error("File extraction should not be called for text-only runs")
+    }
+
+    private class StaticFileTextExtractor(
+        private val text: String,
+    ) : FileTextExtractor {
+        var lastInput: FileTextInput? = null
+            private set
+
+        override suspend fun extract(input: FileTextInput): FileTextExtraction {
+            lastInput = input
+            return FileTextExtraction(
+                text = text,
+                source = FileTextSource.PDF_RENDERED_OCR,
+                pagesProcessed = input.maxOcrPages,
+            )
+        }
+    }
+
+    private class CapturingRuntime(
+        private val json: String,
+    ) : ExtractorRuntime {
+        var lastInput: ExtractorInput? = null
+            private set
+
+        override val id: String = "capturing"
+        override val isReady: Boolean = true
+
+        override suspend fun extract(
+            manifest: SkillManifest,
+            input: ExtractorInput,
+        ): ExtractorOutput {
+            lastInput = input
+            return ExtractorOutput.Json(json)
+        }
     }
 }
 
@@ -193,4 +284,16 @@ private class FakeRuleDao : RuleDao {
     }
     override suspend fun deleteById(id: String) { rows.value = rows.value - id }
     fun allFor(skillId: String): List<RuleEntity> = rows.value.values.filter { it.skillId == skillId }
+}
+
+private class FakeCorrectionDao : CorrectionDao {
+    private val rows = MutableStateFlow<Map<String, CorrectionEntity>>(emptyMap())
+    override suspend fun findMatches(skillId: String, contextHash: String): List<CorrectionEntity> =
+        rows.value.values
+            .filter { it.skillId == skillId && it.contextHash == contextHash }
+            .sortedByDescending { it.createdAt }
+
+    override suspend fun upsert(correction: CorrectionEntity) {
+        rows.value = rows.value + (correction.id to correction)
+    }
 }

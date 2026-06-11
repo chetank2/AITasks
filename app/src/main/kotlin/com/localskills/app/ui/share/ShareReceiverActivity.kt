@@ -12,7 +12,7 @@ import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * Entry point for ACTION_SEND intents. Builds a [CaptureInput] from
- * shared text or image and forwards the user to the library, where they
+ * shared text, image, or supported files and forwards the user to the library, where they
  * pick which installed skill should consume the input. Skill selection
  * stays user-driven so we never silently run an extractor on shared data.
  */
@@ -44,27 +44,57 @@ class ShareReceiverActivity : ComponentActivity() {
         }
         val mime = intent.type ?: return null
         val sourceApp = intent.getStringExtra(Intent.EXTRA_PACKAGE_NAME)
+        @Suppress("DEPRECATION")
+        val stream: Uri? = intent.getParcelableExtra(Intent.EXTRA_STREAM)
         return when {
             mime.startsWith("text/") -> {
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
-                CaptureInput(
-                    kind = InputKind.TEXT,
-                    mimeType = mime,
-                    rawText = text,
-                    sourceAppHint = sourceApp,
-                )
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (text != null) {
+                    CaptureInput(
+                        kind = InputKind.TEXT,
+                        mimeType = mime,
+                        rawText = text,
+                        sourceAppHint = sourceApp,
+                    )
+                } else {
+                    stream?.let {
+                        CaptureInput(
+                            kind = InputKind.FILE,
+                            mimeType = mime,
+                            artifactPath = it.toString(),
+                            sourceAppHint = sourceApp,
+                        )
+                    }
+                }
             }
             mime.startsWith("image/") -> {
-                @Suppress("DEPRECATION")
-                val uri: Uri = intent.getParcelableExtra(Intent.EXTRA_STREAM) ?: return null
+                stream?.let {
+                    CaptureInput(
+                        kind = InputKind.IMAGE,
+                        mimeType = mime,
+                        artifactPath = it.toString(),
+                        sourceAppHint = sourceApp,
+                    )
+                }
+            }
+            mime == "application/pdf" -> {
+                stream?.let {
+                    CaptureInput(
+                        kind = InputKind.FILE,
+                        mimeType = mime,
+                        artifactPath = it.toString(),
+                        sourceAppHint = sourceApp,
+                    )
+                }
+            }
+            else -> stream?.let {
                 CaptureInput(
-                    kind = InputKind.IMAGE,
+                    kind = InputKind.FILE,
                     mimeType = mime,
-                    artifactPath = uri.toString(),
+                    artifactPath = it.toString(),
                     sourceAppHint = sourceApp,
                 )
             }
-            else -> null
         }
     }
 }

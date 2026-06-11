@@ -15,14 +15,17 @@ import androidx.compose.ui.Modifier
 import com.localskills.app.skill.manifest.ManifestCodec
 import com.localskills.app.skill.share.SkillLinter
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
 
 /**
  * Entry point for receiving a shared manifest. Two intent shapes route
  * here (declared in AndroidManifest.xml — additive only):
  *
- *  - `ACTION_VIEW` for `application/json`, `text/*`, and `*.skill.json`
+ *  - `ACTION_VIEW` for `application/json`, any text mime, and `.skill.json`
  *    file URIs (a chat app "open with" on a saved manifest file).
- *  - `ACTION_SEND` for `text/*` payloads whose body starts with the
+ *  - `ACTION_SEND` for text payloads whose body starts with the
  *    `AOSL-SKILL/1` header (a pasted manifest text).
  *
  * The activity reads the payload, hands it to [ImportSkillViewModel],
@@ -73,9 +76,25 @@ class ImportReceiverActivity : ComponentActivity() {
         val uri: Uri = intent.data ?: return null
         return runCatching {
             contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader().readText()
+                stream.readUtf8Bounded(MAX_INBOUND_BYTES)
             }
-        }.getOrNull()?.takeIf { it.length <= MAX_INBOUND_BYTES }
+        }.getOrNull()
+    }
+
+    private fun InputStream.readUtf8Bounded(maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0
+        while (true) {
+            val read = read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException("Skill payload is too large")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toString(StandardCharsets.UTF_8.name())
     }
 
     private fun looksLikeManifestText(text: String): Boolean {

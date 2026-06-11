@@ -5,6 +5,7 @@ import com.localskills.app.engine.runtime.ExtractorInput
 import com.localskills.app.engine.runtime.ExtractorOutput
 import com.localskills.app.engine.runtime.ExtractorRuntime
 import com.localskills.app.skill.manifest.InputKind
+import com.localskills.app.skill.manifest.SkillLimitPolicy
 import com.localskills.app.skill.manifest.SkillManifest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -42,17 +43,17 @@ class SkillSandbox @Inject constructor() {
 
         // 1. Sanity-check limits.
         with(manifest.limits) {
-            if (maxInputChars !in 1..MAX_INPUT_CHARS_CAP) {
-                issues += "limits.max_input_chars out of range (1..$MAX_INPUT_CHARS_CAP)"
+            if (maxInputChars !in 1..SkillLimitPolicy.MAX_INPUT_CHARS_CAP) {
+                issues += "limits.max_input_chars out of range (1..${SkillLimitPolicy.MAX_INPUT_CHARS_CAP})"
             }
-            if (maxOcrPages !in 0..MAX_OCR_PAGES_CAP) {
-                issues += "limits.max_ocr_pages out of range (0..$MAX_OCR_PAGES_CAP)"
+            if (maxOcrPages !in 0..SkillLimitPolicy.MAX_OCR_PAGES_CAP) {
+                issues += "limits.max_ocr_pages out of range (0..${SkillLimitPolicy.MAX_OCR_PAGES_CAP})"
             }
-            if (maxModelTokens !in 1..MAX_MODEL_TOKENS_CAP) {
-                issues += "limits.max_model_tokens out of range (1..$MAX_MODEL_TOKENS_CAP)"
+            if (maxModelTokens !in 1..SkillLimitPolicy.MAX_MODEL_TOKENS_CAP) {
+                issues += "limits.max_model_tokens out of range (1..${SkillLimitPolicy.MAX_MODEL_TOKENS_CAP})"
             }
-            if (maxRuntimeMs !in 1..MAX_RUNTIME_MS_CAP) {
-                issues += "limits.max_runtime_ms out of range (1..$MAX_RUNTIME_MS_CAP)"
+            if (maxRuntimeMs !in SkillLimitPolicy.MIN_RUNTIME_MS..SkillLimitPolicy.MAX_RUNTIME_MS_CAP) {
+                issues += "limits.max_runtime_ms out of range (${SkillLimitPolicy.MIN_RUNTIME_MS}..${SkillLimitPolicy.MAX_RUNTIME_MS_CAP})"
             }
         }
 
@@ -127,10 +128,6 @@ class SkillSandbox @Inject constructor() {
     }
 
     companion object {
-        const val MAX_INPUT_CHARS_CAP: Int = 64_000
-        const val MAX_OCR_PAGES_CAP: Int = 10
-        const val MAX_MODEL_TOKENS_CAP: Int = 16_384
-        const val MAX_RUNTIME_MS_CAP: Long = 30_000
         private const val SAMPLE_TEXT: String = "sample"
     }
 }
