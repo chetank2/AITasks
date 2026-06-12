@@ -51,45 +51,42 @@ Rules: RuleEntity → RuleSweepWorker → RuleEvaluator → DefaultRuleEngine
 | Settings / registry | DataStore |
 | Background | WorkManager |
 | OCR | ML Kit Text Recognition v2 (Latin + Devanagari) |
-| Local LLM runtime | Pluggable `ExtractorRuntime`; `EchoRuntime` ships as default placeholder |
+| Local LLM runtime | Pluggable `ExtractorRuntime`; MediaPipe LLM Inference backed by a downloaded `.task` model, with debug-only `EchoRuntime` fallback |
 | DI | Hilt |
-| Distribution | App Bundle + Play Feature Delivery (model packs land later) |
+| Distribution | APK/App Bundle; model is downloaded on demand into app-private storage |
 
 ## Building
 
 Requires Android Studio Ladybug (or newer) with the Android SDK + JDK 17.
 
-The wrapper jar (`gradle/wrapper/gradle-wrapper.jar`) is intentionally not committed. Generate it once before the first build:
-
-```bash
-# Either let Android Studio do it on first project open, or run:
-gradle wrapper --gradle-version 8.9
-```
-
-Then:
+Use the checked-in Gradle wrapper:
 
 ```bash
 ./gradlew :app:assembleDebug
-./gradlew :app:test
+./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleRelease
 ```
 
 Min SDK is 26, target SDK is 35. Models are excluded from VCS — see `.gitignore`.
 
 ## Model download
 
-The settings screen downloads the on-device LLM with one tap. For production,
-point the build at a license-compliant, unauthenticated model URL that your app
-is allowed to redistribute:
+The settings screen downloads the on-device LLM with one tap. The default model
+is a public Qwen 2.5 0.5B Instruct MediaPipe `.task` file. For production, point
+the build at a license-compliant, unauthenticated model URL that your app is
+allowed to redistribute, and pin its checksum:
 
 ```properties
-localSkillsModelUrl=https://your-cdn.example.com/models/gemma3-1b-it-int4.task
-localSkillsModelSha256=<optional lowercase sha256>
+localSkillsModelUrl=https://your-cdn.example.com/models/qwen2.5-0.5b.task
+localSkillsModelSha256=<lowercase sha256>
+localSkillsModelSizeBytes=<exact byte size>
+localSkillsModelDisplayName=Qwen 2.5 0.5B Instruct
 ```
 
-If `localSkillsModelUrl` is not set, the app uses the Google AI Edge/LiteRT
-community Gemma 3 1B Hugging Face URL as a development fallback. That URL may
-return HTTP 403 on devices that have not accepted the Gemma license, so it is
-not a reliable production one-tap source by itself.
+The downloader checks active internet, checks free storage, supports partial
+resume via HTTP Range, validates minimum size, and optionally validates SHA-256.
+Large downloads are still user-initiated from Settings; move this to a
+foreground-service or WorkManager-backed flow before a public store release.
 
 ## Project layout
 
@@ -110,7 +107,7 @@ app/
 │   │   │   ├── ocr/                   # OcrEngine + MlKitOcrEngine
 │   │   │   ├── rules/                 # Lexer, Parser, AST, Interpreter, Scheduler, Evaluator
 │   │   │   ├── runner/                # SkillRunner, SkillSeeder
-│   │   │   ├── runtime/               # ExtractorRuntime contract + EchoRuntime
+│   │   │   ├── runtime/               # ExtractorRuntime, MediaPipe engine, model download
 │   │   │   └── validation/            # SchemaValidator
 │   │   ├── notifications/             # RuleNotifier, NotificationChannels
 │   │   ├── skill/manifest/            # SkillManifest + ManifestCodec (AOSL-SKILL/1)
@@ -134,9 +131,12 @@ All processing happens on-device. Raw text, images, and OCR output never leave t
 
 ## Status
 
-MVP is feature-complete on `claude/create-project-plan-vuC3j`. Remaining work before public release:
+The app is an alpha/release-candidate codebase: it builds, has a real MediaPipe
+LLM runtime, and passes JVM unit tests, but still needs physical-device QA before
+public release. See [docs/PRODUCTION_READINESS.md](./docs/PRODUCTION_READINESS.md).
 
-- Swap `EchoRuntime` for a real on-device LLM (LiteRT-LM or MediaPipe LLM Inference) delivered as an optional Play Feature module.
-- Run `assembleDebug` on a developer machine; the codebase was authored without the Android SDK available, so first compile may need minor fixes.
-- Generate Baseline Profiles.
-- Write the Play Store privacy policy + Data Safety form.
+Current validation:
+
+- `./gradlew :app:testDebugUnitTest`
+- `./gradlew :app:assembleDebug`
+- `./gradlew :app:assembleRelease`
